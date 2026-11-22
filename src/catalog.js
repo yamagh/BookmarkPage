@@ -93,7 +93,7 @@ window.Catalog = {
       const map = new Map();
       for (const o of (tagKeywords || [])) {
         const name = o && String(o.name || '').trim();
-        if (name) map.set(name.toLowerCase(), (o.keywords || []).map(k => String(k || '')));
+        if (name) map.set(Tags.keywordKey(name), (o.keywords || []).map(k => String(k || '')));
        }
       return map;
      },
@@ -104,7 +104,7 @@ window.Catalog = {
       const keywords = [];
       for (const k of (ownKeywords || [])) keywords.push(String(k || ''));
       for (const tag of (tags || [])) {
-        const list = tagKwMap.get(String(tag || '').trim().toLowerCase());
+        const list = tagKwMap.get(Tags.keywordKey(tag));
         if (list) for (const k of list) keywords.push(k);
        }
       return keywords;
@@ -138,15 +138,15 @@ window.Catalog = {
    // names). Each group sorts by the position of its root segment; unknown roots
    // fall to the end, ties resolved alphabetically by full path.
   _sortGroups(grouped, tagOrder) {
+    // Tag-path and ordering rules live in Tags (CAND-04): rootOf takes the
+    // root segment, orderPos maps it to its tagOrder position (unknown → Infinity).
+    // Note this is deliberately root-based, unlike Tags.tree's full-tag
+    // position — merging the two would change nested-tag ordering.
     const order = tagOrder || [];
-    const rootOf = (tag) => tag.split('/')[0].trim();
-    const pos = (root) => {
-      const i = order.indexOf(root);
-      return i < 0 ? Infinity : i;
-     };
+    const pos = (root) => Tags.orderPos(order, root);
     return Object.keys(grouped)
        .sort((a, b) => {
-        const pa = pos(rootOf(a)), pb = pos(rootOf(b));
+        const pa = pos(Tags.rootOf(a)), pb = pos(Tags.rootOf(b));
         if (pa !== pb) return pa - pb;
         return a.localeCompare(b);
        })

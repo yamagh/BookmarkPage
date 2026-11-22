@@ -14,6 +14,63 @@
  */
 window.TagPicker = {
 
+  /** Delay before blur closes the suggestion list, so a mousedown on a
+   * suggestion is captured before the list closes. (CAND-06: the constant
+   * used to live in the caller's onTagBlur.) */
+  BLUR_CLOSE_MS: 150,
+
+  /** Open the suggestion list. (CAND-06) */
+  focus(s) {
+    s.open = true;
+  },
+
+  /** Close the suggestion list immediately. (CAND-06) */
+  close(s) {
+    s.open = false;
+  },
+
+  /**
+   * Close the suggestion list on blur, after BLUR_CLOSE_MS. (CAND-06)
+   * @returns {number} the timeout id (the caller need not keep it)
+   */
+  blur(s) {
+    return setTimeout(() => { s.open = false; }, TagPicker.BLUR_CLOSE_MS);
+  },
+
+  /**
+   * Apply an onKeydown action to a comma-joined tag string and the picker
+   * state in one call (CAND-06): add clears the input, a suggested add or
+   * an explicit close closes the list. The caller no longer applies the
+   * returned {add, remove, close} field-by-field.
+   * @param {{ input: string, open: boolean, suggestionIndex: number }} s
+   * @param {string} tagsStr comma-joined tag string (from the form field)
+   * @param {{ add?: string, remove?: string, close?: boolean }|null} action
+   * @returns {string} the updated tag string
+   */
+  applyAction(s, tagsStr, action) {
+    if (!action) return tagsStr;
+    let out = tagsStr;
+    if (action.add) {
+      out = TagPicker.add(out, action.add);
+      s.input = '';
+    }
+    if (action.remove) out = TagPicker.remove(out, action.remove);
+    if (action.close) s.open = false;
+    return out;
+  },
+
+  /**
+   * Add a tag from the suggestion list: add + close + clear the input.
+   * (CAND-06: selectTagFromList used to do these three steps in the caller.)
+   * @returns {string} the updated tag string
+   */
+  select(s, tagsStr, tag) {
+    const out = TagPicker.add(tagsStr, tag);
+    s.input = '';
+    s.open = false;
+    return out;
+  },
+
   /** @returns {{ input: string, open: boolean, suggestionIndex: number }} */
   create() {
     return { input: '', open: false, suggestionIndex: -1 };

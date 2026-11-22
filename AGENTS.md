@@ -97,19 +97,34 @@ space-separated parts, OR across fields. Matches carry a quality score
    into canonical bookmarks (never evaluates file content), detects URL
    duplicates, and plans the merge under the user's chosen strategy
    (skip / overwrite / keep both). File reading itself is `SideEffects`.
+   `apply(existing, draft, strategy, currentMeta)` owns the whole import
+   orchestration (plan + meta merge + result summary); `reviewCounts` gives
+   the dialog's duplicate / new counts in one pass.
 - `src/tags.js` — `window.Tags`, the tag domain (collect · suggest · rename ·
-  reorder · tree). Pure: no DOM, no Vue.
+  reorder · tree). Pure: no DOM, no Vue. Also the single owner of tag-path
+  knowledge (`canon` / `rootOf` / `keywordKey` / `orderPos` / `emojiMap`) and
+  of the rename/delete-tag workflow (`renameTag` / `deleteTag`, which own the
+  bookmarks + activeTag + tagOrder + expandedTags + tagKeywords coordination;
+  the component only validates, persists, and notifies).
 - `src/tag-picker.js` — `window.TagPicker`, the tag input + suggestion state
-  machine. Owns add / remove / keyboard-nav / blur as pure functions the
-  component delegates to. Depends on `Tags.suggest` and `BookmarkUtils.toList`.
+  machine. Owns the whole picker interaction (add / remove / keyboard-nav /
+  blur / focus / select) as pure functions the component delegates to; the
+  caller never clears the input or applies an `onKeydown` action
+  field-by-field — `applyAction` does that. Depends on `Tags.suggest` and `BookmarkUtils.toList`.
 - `src/catalog.js` — `window.Catalog`, the query pipeline (filter · group · sort ·
    count). Pure: `index(list, query, tagOrder, tagKeywords) → { groups, tree, total }`.
-   No DOM, no Vue.
+   No DOM, no Vue. Tag-path / ordering / keyword-key rules come from `Tags`
+   (`rootOf` / `orderPos` / `keywordKey`); `Catalog` does not re-implement them.
 - `src/overlay-manager.js` — `window.OverlayManager`, the overlay identity +
-  blocking registry. Pure constants; centralizes which overlays suppress keyboard.
+  lifecycle registry. Pure constants + `open` / `close` / `toggle`; centralizes
+  which overlays exist and which suppress keyboard (incl. `'help'`). Overlay
+  payloads stay in the component's `data()`.
 - `src/toast-utils.js` — `window.ToastUtils` (toast notifications).
 - `src/keyboard.js` — `window.Keyboard`, pure keydown routing. `route(e, ctx)`
-  returns an action name; `isModalOpen` delegates to `OverlayManager.isBlocking`.
+  returns an action name; `isModalOpen` delegates to `OverlayManager.isBlocking`;
+  `shouldPreventDefault(action)` owns the preventDefault rule and `ACTIONS`
+  lists the 10 action names. The dispatch table (`_keyDispatch`) stays in the
+  component — it maps to Vue method names, which are component-owned.
 - `src/side-effects.js` — `window.SideEffects`, the single I/O boundary (nav / clipboard /
    download / storage); the five former shallow I/O modules
     (NavigationService/ClipboardService/DownloadService/ThemeManager/BookmarkStore) are now one `SideEffects`.

@@ -6,7 +6,6 @@
  *
  *   navigate(bm)              URL navigation; `%s` templates prompt for a term
  *   copyText(text, label)     write text to the clipboard; execCommand fallback
- *   copyToClipboard(list)     export the list as JSON to the clipboard
  *   downloadFile(name,data,mime)  write content to a downloadable file
  *   readFileText(file, ok, err)   read a user-picked file as text (import)
  *   getTheme() / setTheme()   read/write the light|dark theme, mirror data-theme
@@ -48,10 +47,6 @@ window.SideEffects = {
     }
   },
 
-// Clipboard: export as pretty JSON.
-  copyToClipboard(list) {
-    this.copyText(JSON.stringify(list, null, 2), 'Bookmarks copied');
-  },
    // File download: a Blob + a temporary <a download>. Best-effort, toast-notified.
   downloadFile(filename, content, mime) {
     try {

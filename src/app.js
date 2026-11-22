@@ -90,9 +90,11 @@ window.AppComponent = {
       },
 
     // --- import computed: duplicate / new counts for the import dialog ---
+    // One Importer.reviewCounts pass (CAND-07); new is derived from it so
+    // the draft is not scanned twice.
     importDuplicateCount() {
       if (!this.importDraft) return 0;
-      return window.Importer.countDuplicates(this.bookmarks, this.importDraft.bookmarks);
+      return window.Importer.reviewCounts(this.bookmarks, this.importDraft.bookmarks).duplicate;
       },
 
     importNewCount() {
@@ -114,14 +116,10 @@ window.AppComponent = {
        },
     // tag name → its icon emoji, from the per-tag settings registry
     // (meta.tagKeywords). '' (absent) means no icon. Cached as a name→emoji Map.
+    // The map itself is built by Tags.emojiMap (CAND-04) — the one owner of
+    // tag-name normalisation — so this computed only asks for it.
     tagEmojiMap() {
-      const map = new Map();
-      for (const o of (this.meta && this.meta.tagKeywords) || []) {
-        const name = o && String(o.name || '').trim();
-        const emoji = o && o.emoji ? String(o.emoji).trim() : '';
-        if (name && emoji) map.set(name.toLowerCase(), emoji);
-      }
-      return map;
+      return window.Tags.emojiMap(this.meta && this.meta.tagKeywords);
     },
       flatItems() {
         const result = [];
@@ -179,11 +177,6 @@ window.AppComponent = {
       window.SideEffects.navigate(bookmark);
     },
 
-    goToFirstBookmark() {
-      const first = this.catalog.groups[0];
-      if (first?.items?.[0]) this.navigate(first.items[0]);
-    },
-
     focusQueryInput() {
       this.$refs.query?.focus();
     },
@@ -226,10 +219,6 @@ window.AppComponent = {
           this.dragOverTag = null;
           },
 
-    copyBookmarksToClipboard() {
-      window.SideEffects.copyToClipboard(this.bookmarks);
-    },
-
     faviconUrl(url) {
       return window.BookmarkUtils.faviconUrl(url);
     },
@@ -242,10 +231,10 @@ window.AppComponent = {
       return (bm.tags || []).filter(t => t && t !== g);
     },
       // Icon emoji for a tag (its full path), '' when none is set — a cached
-      // O(1) lookup into the tagEmojiMap registry.
+      // O(1) lookup into the tagEmojiMap registry. The lookup key is
+      // Tags.keywordKey (CAND-04), the same normalisation the map uses.
       emojiForTag(tag) {
-        const name = String(tag || '').trim();
-        return this.tagEmojiMap.get(name.toLowerCase()) || '';
+        return this.tagEmojiMap.get(window.Tags.keywordKey(tag)) || '';
       },
       // The tag-icon field accepts exactly one glyph (one emoji). A naive
       // maxlength="1" would forbid most emoji — they are multi-unit surrogate
@@ -294,14 +283,14 @@ window.AppComponent = {
         note: bookmark.note || ''
       } : { label: '', url: '', tags: '', keywords: '', note: '' };
       window.TagPicker.reset(this.tagPicker);
-      this.activeOverlay = 'editor';
+      this.activeOverlay = window.OverlayManager.open(this.activeOverlay, 'editor');
       this.$nextTick(() => {
         if (this.$refs.urlInput) this.$refs.urlInput.focus();
       });
     },
 
     closeEditor() {
-      this.activeOverlay = null;
+      this.activeOverlay = window.OverlayManager.close();
     },
 
     saveEdit() {
@@ -321,7 +310,7 @@ window.AppComponent = {
       });
       if (this.isNew) this.bookmarks.push(bm);
       else this.bookmarks.splice(this.editingIndex, 1, bm);
-      this.activeOverlay = null;
+      this.activeOverlay = window.OverlayManager.close();
       window.TagPicker.reset(this.tagPicker);
       window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
       window.ToastUtils.toast(this.isNew ? 'Bookmark added' : 'Bookmark saved');
@@ -333,15 +322,15 @@ window.AppComponent = {
 
       // Global keydown router — all guard logic and the routing table live in
         // Keyboard.route; this thin entry point just dispatches the resulting
-        // action.  Escape is not suppressed so the browser's native close
-        // gesture is preserved; every other action calls preventDefault.
+        // action. Whether to preventDefault is Keyboard.shouldPreventDefault
+        // (CAND-05); the dispatch table below maps action → method name.
     onKeydown(e) {
        const action = window.Keyboard.route(e, {
           isTyping:  window.Keyboard.isTyping(e.target),
           overlay:   this.activeOverlay,
        });
       if (!action) return;
-      if (action !== 'close') e.preventDefault();
+      if (window.Keyboard.shouldPreventDefault(action)) e.preventDefault();
       this[_keyDispatch[action]]();
       },
 
@@ -350,7 +339,7 @@ window.AppComponent = {
       const name = this.editing.label || this.editing.url;
       if (!confirm(`Delete "${name}"?`)) return;
       this.bookmarks.splice(this.editingIndex, 1);
-      this.activeOverlay = null;
+      this.activeOverlay = window.OverlayManager.close();
       window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
       window.ToastUtils.toast('Bookmark deleted');
      },
@@ -364,10 +353,10 @@ window.AppComponent = {
     // --- code view ---
     openCodeView() {
       this.codeViewText = window.BookmarkUtils.serializeBookmarks(this.bookmarks, this.meta);
-      this.activeOverlay = 'code';
+      this.activeOverlay = window.OverlayManager.open(this.activeOverlay, 'code');
      },
     closeCodeView() {
-      this.activeOverlay = null;
+      this.activeOverlay = window.OverlayManager.close();
      },
     copyCodeView() {
       window.SideEffects.copyText(this.codeViewText, 'Copied');
@@ -375,7 +364,7 @@ window.AppComponent = {
 
     // --- import: pick a file, review it, then merge with a duplicate strategy ---
     menuImport() {
-      this.activeOverlay = null;
+      this.activeOverlay = window.OverlayManager.close();
       this.$refs.importFile?.click();
      },
 
@@ -389,7 +378,7 @@ window.AppComponent = {
           const parsed = window.Importer.parse(text);
           this.importDraft = { fileName: file.name, ...parsed };
           this.importStrategy = 'skip';
-          this.activeOverlay = 'import';
+          this.activeOverlay = window.OverlayManager.open(this.activeOverlay, 'import');
         } catch (err) {
           window.ToastUtils.toast(`Import failed: ${err.message || 'unreadable file'}`);
         }
@@ -397,25 +386,22 @@ window.AppComponent = {
      },
 
     closeImport() {
-      this.activeOverlay = null;
+      this.activeOverlay = window.OverlayManager.close();
       this.importDraft = null;
      },
 
     applyImport() {
       if (!this.importDraft) return;
-      const draft = this.importDraft;
-      const result = window.Importer.plan(this.bookmarks, draft.bookmarks, this.importStrategy);
-      this.bookmarks = result.list;
-      if (draft.meta) this.meta = window.Importer.mergeMeta(this.meta, draft.meta);
+      // The whole import orchestration — plan, meta merge, summary — lives
+      // in Importer.apply (CAND-07); this method only applies the result,
+      // persists, and notifies.
+      const applied = window.Importer.apply(
+        this.bookmarks, this.importDraft, this.importStrategy, this.meta);
+      this.bookmarks = applied.list;
+      this.meta = applied.meta;
       window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
       this.closeImport();
-      const changed = result.added + result.overwritten + result.kept;
-      const parts = [`Imported ${changed} bookmark${changed === 1 ? '' : 's'}`];
-      if (result.overwritten) parts.push(`${result.overwritten} overwritten`);
-      if (result.kept) parts.push(`${result.kept} duplicate${result.kept === 1 ? '' : 's'} kept`);
-      if (result.skipped) parts.push(`${result.skipped} duplicate${result.skipped === 1 ? '' : 's'} skipped`);
-      if (draft.skipped) parts.push(`${draft.skipped} invalid entr${draft.skipped === 1 ? 'y' : 'ies'} ignored`);
-      window.ToastUtils.toast(parts.join(' · '));
+      window.ToastUtils.toast(applied.summary);
      },
 
     resetBookmarks() {
@@ -427,11 +413,12 @@ window.AppComponent = {
        },
 
      // --- tag picker: delegates to TagPicker (the state machine) ---
-    addTag(tag) {
-      this.editing.tags = window.TagPicker.add(this.editing.tags, tag);
-      this.tagPicker.input = '';
-     },
-
+     // The picker owns the whole interaction (CAND-06): add / select /
+     // keydown / blur all go through it, so the caller never clears the
+     // input, closes the list, or applies an action field-by-field itself.
+     // (The old addTag helper was removed in Phase 6 verification: it
+     // became orphaned once onTagKeydown/selectTagFromList moved to
+     // applyAction/select.)
     removeTag(tag) {
       this.editing.tags = window.TagPicker.remove(this.editing.tags, tag);
      },
@@ -441,20 +428,19 @@ window.AppComponent = {
         suggestions: this.tagSuggestions,
         lastTag: this.editingTags[this.editingTags.length - 1] || null
        });
-      if (!action) return;
-      if (action.add)   this.addTag(action.add);
-      if (action.remove) this.removeTag(action.remove);
-      if (action.close)  this.tagPicker.open = false;
+      this.editing.tags = window.TagPicker.applyAction(this.tagPicker, this.editing.tags, action);
       },
 
     selectTagFromList(tag) {
-      this.addTag(tag);
-      this.tagPicker.open = false;
+      this.editing.tags = window.TagPicker.select(this.tagPicker, this.editing.tags, tag);
       },
 
     onTagBlur() {
-      // Delay so mousedown on suggestion is captured before blur closes the list
-      setTimeout(() => { this.tagPicker.open = false; }, 150);
+      window.TagPicker.blur(this.tagPicker);
+     },
+
+    onTagFocus() {
+      window.TagPicker.focus(this.tagPicker);
      },
 
       // --- tag settings: rename + per-tag keyword configuration in one modal ---
@@ -469,13 +455,13 @@ window.AppComponent = {
         keywords: (entry ? entry.keywords : []).join(', '),
         emoji: entry ? (entry.emoji || '') : ''
       };
-      this.activeOverlay = 'settings';
+      this.activeOverlay = window.OverlayManager.open(this.activeOverlay, 'settings');
       this.$nextTick(() => {
         if (this.$refs.tagSettingsName) this.$refs.tagSettingsName.focus();
         });
       },
     closeTagSettings() {
-      this.activeOverlay = null;
+      this.activeOverlay = window.OverlayManager.close();
       },
     saveTagSettings() {
       const original = this.activeTagSettings;
@@ -484,57 +470,32 @@ window.AppComponent = {
         window.ToastUtils.toast('Tag name is required');
         return;
         }
-        // Rename the tag across every bookmark (a no-op when the name is unchanged).
-      if (newName !== original) {
-        window.Tags.rename(this.bookmarks, original, newName);
-        if (this.activeTag === original) this.activeTag = newName;
-        // meta.tagOrder holds top-level tag names: swap the renamed tag's
-        // entry in place so its custom position survives the rename (a
-        // nested tag's root segment does not change, so it needs nothing).
-        // Renaming onto a name already in the list drops the old entry
-        // instead of leaving a duplicate behind.
-        const order = this.meta.tagOrder || [];
-        const oi = order.indexOf(original);
-        if (oi >= 0) {
-          if (order.includes(newName)) order.splice(oi, 1);
-          else order.splice(oi, 1, newName);
-          }
-        // expandedTags is keyed by tag string: carry the expansion state
-        // over to the new name.
-        if (Object.prototype.hasOwnProperty.call(this.expandedTags, original)) {
-          this.expandedTags[newName] = this.expandedTags[original];
-          delete this.expandedTags[original];
-          }
-        }
-      // Persist (or drop) this tag's settings entry, keyed by the new name. The
-      // entry is kept when either keywords or an icon is set; both empty drops it.
-      const keywords = window.BookmarkUtils.toList(this.tagSettings.keywords);
-      const emoji = this._firstGrapheme(this.tagSettings.emoji).trim();
-      const entry = { name: newName, keywords, emoji };
-      const list = this.meta.tagKeywords;
-      const idx = list.findIndex(o => o.name === original);
-      // Keep the settings entry when there is *anything* to carry (keywords or icon);
-      // with both empty, drop it so the tag shows no icon and keeps no entry.
-      if (keywords.length || emoji) {
-        if (idx >= 0) list.splice(idx, 1, entry);
-        else list.push(entry);
-      } else if (idx >= 0) {
-        list.splice(idx, 1);
-      }
+      // The whole rename workflow — bookmarks, activeTag, tagOrder,
+      // expandedTags, and the tagKeywords entry — lives in Tags.renameTag
+      // (CAND-01); this method only validates, persists, and notifies.
+      const result = window.Tags.renameTag(
+        { bookmarks: this.bookmarks, meta: this.meta,
+          activeTag: this.activeTag, expandedTags: this.expandedTags },
+        original, newName,
+        { keywords: this.tagSettings.keywords,
+          emoji: this._firstGrapheme(this.tagSettings.emoji).trim() });
+      this.activeTag = result.activeTag;
       window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
-      this.activeOverlay = null;
+      this.activeOverlay = window.OverlayManager.close();
       window.ToastUtils.toast('Tag settings saved');
       },
       // Unassign a tag from every bookmark and drop its keyword entry.
+      // Tags.deleteTag clears every reference (activeTag, tagOrder,
+      // expandedTags, tagKeywords) — the asymmetry the old code had.
     deleteTagSettings() {
       const tag = this.activeTagSettings;
-      const count = window.Tags.rename(this.bookmarks, tag, '');
-      const list = this.meta.tagKeywords;
-      const idx = list.findIndex(o => o.name === tag);
-      if (idx >= 0) list.splice(idx, 1);
-      this.activeOverlay = null;
+      const result = window.Tags.deleteTag(
+        { bookmarks: this.bookmarks, meta: this.meta,
+          activeTag: this.activeTag, expandedTags: this.expandedTags }, tag);
+      this.activeTag = result.activeTag;
+      this.activeOverlay = window.OverlayManager.close();
       window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
-      window.ToastUtils.toast(`Unassigned "${tag}" from ${count} bookmark${count === 1 ? '' : 's'}`);
+      window.ToastUtils.toast(`Unassigned "${tag}" from ${result.changed} bookmark${result.changed === 1 ? '' : 's'}`);
       },
 
       // Delegate — same fallback logic as the global key handler's Enter case.
@@ -586,11 +547,11 @@ window.AppComponent = {
 
            // --- manage menu: the rail's secondary actions behind one trigger ---
          openMenu() {
-           this.activeOverlay = 'menu';
+           this.activeOverlay = window.OverlayManager.open(this.activeOverlay, 'menu');
             },
 
          menuOpenHelp() {
-           this.activeOverlay = 'help';
+           this.activeOverlay = window.OverlayManager.open(this.activeOverlay, 'help');
             },
 
          menuOpenCode() {
@@ -599,18 +560,20 @@ window.AppComponent = {
 
          menuDownload() {
            this.downloadBookmarks();
-           this.activeOverlay = null;
+           this.activeOverlay = window.OverlayManager.close();
             },
 
          menuReset() {
             // Keep the menu open when the user cancels the confirm; close on success.
-            this.activeOverlay = this.resetBookmarks() ? null : 'menu';
+            this.activeOverlay = this.resetBookmarks()
+              ? window.OverlayManager.close()
+              : window.OverlayManager.open(this.activeOverlay, 'menu');
             },
 
       // Close whatever overlay is open — only one is ever open, so this is
       // just a reset (previously a priority stack over four independent flags).
     closeAllModals() {
-      this.activeOverlay = null;
+      this.activeOverlay = window.OverlayManager.close();
       }
 
   },
@@ -770,7 +733,7 @@ window.AppComponent = {
                     <div class="field">
                        <span class="field-label">Tags <em>(↑↓ to select, / for hierarchy)</em></span>
                        <div class="tag-picker">
-                         <div class="tag-picker-chips" @click="tagPicker.open = true">
+                         <div class="tag-picker-chips" @click="onTagFocus">
                            <template v-for="tag in editingTags" :key="tag">
                              <span class="tag-chip">
                                {{ tag }}
@@ -782,7 +745,7 @@ window.AppComponent = {
                         class="field-input" ref="tagInput"
                         v-model="tagPicker.input"
                           @keydown="onTagKeydown"
-                          @focus="tagPicker.open = true"
+                          @focus="onTagFocus"
                           @blur="onTagBlur"
                         placeholder="Add tag or select from existing…"
                         autocomplete="off" />
@@ -856,7 +819,7 @@ window.AppComponent = {
                 </div>
               </div>
                <!-- Keyboard shortcuts overlay -->
-                <div class="modal-overlay" v-if="activeOverlay === 'help'" @click.self="activeOverlay = null">
+                <div class="modal-overlay" v-if="activeOverlay === 'help'" @click.self="closeAllModals">
                  <div class="modal" role="dialog" aria-modal="true" @click.stop>
                    <h2 class="modal-title">Keyboard shortcuts</h2>
                    <div class="modal-body">
@@ -905,7 +868,7 @@ window.AppComponent = {
                      <p class="rename-hint">Press <kbd>?</kbd> at any time to open this panel.</p>
                    </div>
                    <div class="modal-actions">
-                      <button class="modal-btn modal-btn--muted" @click="activeOverlay = null">Close</button>
+                      <button class="modal-btn modal-btn--muted" @click="closeAllModals">Close</button>
                    </div>
                  </div>
                </div>

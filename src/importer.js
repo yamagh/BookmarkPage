@@ -199,6 +199,47 @@ window.Importer = {
     return done;
   },
 
+  /**
+   * One-pass duplicate / new counts for a draft, for the import dialog
+   * (CAND-07). The dialog's two computeds used to recompute this separately.
+   * @returns {{ duplicate: number, new: number }}
+   */
+  reviewCounts(existing, incoming) {
+    const seen = new Set((existing || []).map(bm => Importer.duplicateKey(bm.url)));
+    let duplicate = 0;
+    for (const bm of incoming || []) {
+      const key = Importer.duplicateKey(bm.url);
+      if (seen.has(key)) duplicate++;
+      else seen.add(key);
+    }
+    return { duplicate, new: (incoming || []).length - duplicate };
+  },
+
+  /**
+   * Apply a parsed import draft in one call (CAND-07): plan the merge
+   * under `strategy`, merge the file's meta, and build the result summary
+   * the caller toasts. The caller only applies the returned list/meta
+   * and shows the returned summary.
+   * @param {Array} existing current bookmarks
+   * @param {{ bookmarks: Array, meta: Object|null, skipped: number }} draft
+   *        a parsed draft (Importer.parse result, plus fileName)
+   * @param {string} strategy 'skip' | 'overwrite' | 'keep'
+   * @param {Object} currentMeta the caller's current meta (unchanged when
+   *        the draft carries no meta)
+   * @returns {{ list: Array, meta: Object, summary: string, result: Object }}
+   */
+  apply(existing, draft, strategy, currentMeta) {
+    const result = Importer.plan(existing, draft.bookmarks, strategy);
+    const meta = draft.meta ? Importer.mergeMeta(currentMeta, draft.meta) : currentMeta;
+    const changed = result.added + result.overwritten + result.kept;
+    const parts = [`Imported ${changed} bookmark${changed === 1 ? '' : 's'}`];
+    if (result.overwritten) parts.push(`${result.overwritten} overwritten`);
+    if (result.kept) parts.push(`${result.kept} duplicate${result.kept === 1 ? '' : 's'} kept`);
+    if (result.skipped) parts.push(`${result.skipped} duplicate${result.skipped === 1 ? '' : 's'} skipped`);
+    if (draft.skipped) parts.push(`${draft.skipped} invalid entr${draft.skipped === 1 ? 'y' : 'ies'} ignored`);
+    return { list: result.list, meta, summary: parts.join(' · '), result };
+  },
+
   /** How many incoming entries duplicate an existing or earlier incoming URL. */
   countDuplicates(existing, incoming) {
     const seen = new Set((existing || []).map(bm => Importer.duplicateKey(bm.url)));

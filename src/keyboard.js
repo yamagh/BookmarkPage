@@ -16,6 +16,22 @@
  */
 window.Keyboard = {
 
+  /** The 10 action names route() can return (CAND-05). */
+  ACTIONS: Object.freeze(['close', 'search', 'new', 'theme', 'help',
+    'next', 'prev', 'open', 'edit', 'delete']),
+
+  /**
+   * Whether the caller should call preventDefault() for an action.
+   * Every action except 'close' (Escape is intentionally not suppressed
+   * so the browser retains its native close gesture). (CAND-05: the rule
+   * used to live only in the caller's comment; it is the module's rule.)
+   * @param {string|null} action
+   * @returns {boolean}
+   */
+  shouldPreventDefault(action) {
+    return !!action && action !== 'close';
+  },
+
     // True when the focused element accepts freeform text input.
     // Used to decide whether a single-key shortcut should be ignored.
    isTyping(target) {
@@ -36,6 +52,12 @@ window.Keyboard = {
      * Context is passed in rather than read from the DOM so the routing
      * table stays pure and testable without a Vue instance.
      *
+     * Guard order (highest first): Escape → help overlay → blocking
+     * overlay → modifier combos (inert while typing) → Alt (left to the
+     * browser) → single keys / arrows (inert while typing). The switch
+     * itself has 7 cases; 10 is the total action count (see ACTIONS),
+     * Escape and the two modifier combos included.
+     *
      * Action names:
      *   close   → closeAllModals()     (Escape; always active)
      *   search  → focusQueryInput()    ( / )
@@ -48,9 +70,8 @@ window.Keyboard = {
      *   edit    → editFocusedCard()    ( Ctrl+e / Cmd+e )
      *   delete  → deleteFocusedCard()  ( Ctrl+Backspace / Cmd+Backspace )
      *
-     * The caller should call preventDefault() for every action other than
-     * 'close' (Escape is intentionally not suppressed so the browser
-     * retains its native close gesture).
+     * Whether to call preventDefault() is Keyboard.shouldPreventDefault
+     * (every action other than 'close').
      *
      * @param {KeyboardEvent} e
      * @param {{ isTyping: boolean, overlay: string|null }} ctx
@@ -60,13 +81,16 @@ window.Keyboard = {
       // Escape: highest priority, always closes the active overlay.
       if (e.key === 'Escape') return 'close';
 
-      // Blocking modal → suppress all global shortcuts.
-      if (Keyboard.isModalOpen(ctx.overlay)) return null;
-
-      // Help overlay: ? toggles it; every other key is inert.
+      // Help overlay: ? toggles it; every other key is inert. This check
+      // must come BEFORE the blocking check (CAND-02): 'help' is now in
+      // OverlayManager.blocking, so a blocking check first would make '?'
+      // unreachable while help is open.
       if (ctx.overlay === 'help') {
         return e.key === '?' ? 'help' : null;
       }
+
+      // Blocking modal → suppress all global shortcuts.
+      if (Keyboard.isModalOpen(ctx.overlay)) return null;
 
       const typing = ctx.isTyping;
       const hasMod = e.ctrlKey || e.metaKey;
