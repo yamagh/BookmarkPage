@@ -68,18 +68,31 @@ window.SideEffects = {
    // File read: the import path. A user-picked File via FileReader — the
    // only way to read a local file under file:// (fetch is unavailable).
    // Callback style, matching the clipboard path's promise callbacks.
-  readFileText(file, onOk, onErr) {
-    try {
-      const reader = new FileReader();
-      reader.onload = () => onOk(String(reader.result || ''));
-      reader.onerror = () => { if (onErr) onErr(reader.error); };
-      reader.readAsText(file);
-     } catch (e) {
-      if (onErr) onErr(e);
-     }
+  readFileText(file) {
+    // Promise-shaped, matching the clipboard path. Rejects on read failure.
+    return new Promise((resolve, reject) => {
+      try {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error || new Error('read failed'));
+        reader.readAsText(file);
+      } catch (e) {
+        reject(e);
+      }
+    });
    },
 
-   // Theme persistence: localStorage 'theme' + mirror to <html data-theme>.
+   // Confirmation: the one place user confirmation lives (delete / reset).
+  // Navigation's prompt() for %s stays in navigate(); this owns the yes/no.
+  confirm(message) {
+    try {
+      return window.confirm(message);
+    } catch (e) {
+      return false;
+    }
+  },
+
+  // Theme persistence: localStorage 'theme' + mirror to <html data-theme>.
   getTheme() {
     try {
       return localStorage.getItem('theme') ||
@@ -129,10 +142,11 @@ window.SideEffects = {
     }
   },
 
-  // Meta persistence: localStorage 'meta', falling back to the file's global
-  // `meta` (emitted as a const by serializeBookmarks). Always returns
+  // Meta persistence: localStorage 'meta', falling back to the file's `meta`
+  // (emitted as a const by serializeBookmarks), passed explicitly like
+  // loadBookmarks' source. Always returns
   // { tagOrder, tagKeywords, showOtherTags: boolean }.
-  loadMeta() {
+  loadMeta(source) {
      // Prefer stored meta (localStorage), then the file's global `meta`, then
      // an empty meta. tagKeywords is normalized so old stored data round-trips.
     let raw;
@@ -141,7 +155,7 @@ window.SideEffects = {
       if (stored) raw = JSON.parse(stored);
      } catch (e) { /* fall back to the file source */ }
     if (!(raw && typeof raw === 'object')) {
-      raw = (typeof meta !== 'undefined' && meta && typeof meta === 'object') ? meta : null;
+      raw = (source && typeof source === 'object') ? source : null;
      }
     return {
       tagOrder: Array.isArray(raw && raw.tagOrder) ? raw.tagOrder.slice() : [],

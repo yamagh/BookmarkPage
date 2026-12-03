@@ -107,7 +107,25 @@ window.BookmarkUtils = {
 
 
 
-   // The one place that knows how a stored URL becomes a navigable one:
+   // The one place that knows how an emoji is normalized: the first grapheme
+  // cluster (one emoji, ZWJ-aware) via Intl.Segmenter, with a one-code-point
+  // fallback. Used by the settings form and by normalizeTagKeywords so the
+  // "one emoji" rule lives in one place.
+  firstGrapheme(str) {
+    str = String(str || '');
+    if (!str) return '';
+    try {
+      if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+        const first = [...new Intl.Segmenter().segment(str)].find(s => s.segment);
+        return first ? first.segment : str;
+      }
+    } catch (e) {
+      /* fall through to the code-point heuristic below */
+    }
+    return Array.from(str)[0] || '';
+  },
+
+  // The one place that knows how a stored URL becomes a navigable one:
    // a scheme-less URL ("example.com", "example.com:8080/x", "//example.com")
    // would otherwise resolve relative to bookmarks.html itself, so give it
    // an https scheme. URLs that already carry a scheme (with "//", or a

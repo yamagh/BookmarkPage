@@ -21,6 +21,25 @@ window.Keyboard = {
     'next', 'prev', 'open', 'edit', 'delete']),
 
   /**
+   * The single source of truth for the action-name string literals: route()
+   * returns these, shouldPreventDefault() reads them, and the component's
+   * dispatch table keys off them (CAND-11). Adding an action means editing
+   * this object + the route switch + the dispatch table — nothing else.
+   */
+  Action: Object.freeze({
+    close: 'close',
+    search: 'search',
+    new: 'new',
+    theme: 'theme',
+    help: 'help',
+    next: 'next',
+    prev: 'prev',
+    open: 'open',
+    edit: 'edit',
+    delete: 'delete'
+  }),
+
+  /**
    * Whether the caller should call preventDefault() for an action.
    * Every action except 'close' (Escape is intentionally not suppressed
    * so the browser retains its native close gesture). (CAND-05: the rule
@@ -29,7 +48,7 @@ window.Keyboard = {
    * @returns {boolean}
    */
   shouldPreventDefault(action) {
-    return !!action && action !== 'close';
+    return !!action && action !== Keyboard.Action.close;
   },
 
     // True when the focused element accepts freeform text input.
@@ -79,14 +98,14 @@ window.Keyboard = {
      */
     route(e, ctx) {
       // Escape: highest priority, always closes the active overlay.
-      if (e.key === 'Escape') return 'close';
+      if (e.key === 'Escape') return Keyboard.Action.close;
 
       // Help overlay: ? toggles it; every other key is inert. This check
       // must come BEFORE the blocking check (CAND-02): 'help' is now in
       // OverlayManager.blocking, so a blocking check first would make '?'
       // unreachable while help is open.
       if (ctx.overlay === 'help') {
-        return e.key === '?' ? 'help' : null;
+        return e.key === '?' ? Keyboard.Action.help : null;
       }
 
       // Blocking modal → suppress all global shortcuts.
@@ -100,8 +119,8 @@ window.Keyboard = {
       if (hasMod) {
         if (typing) return null;
         const key = e.key.toLowerCase();
-        if (key === 'e') return 'edit';
-        if (key === 'backspace') return 'delete';
+        if (key === 'e') return Keyboard.Action.edit;
+        if (key === 'backspace') return Keyboard.Action.delete;
         return null;
       }
 
@@ -112,15 +131,15 @@ window.Keyboard = {
       if (typing) return null;
 
       switch (e.key) {
-        case '/':               return 'search';
-        case 'n': case 'N':   return 'new';
-        case 't': case 'T':   return 'theme';
-        case '?':               return 'help';
+        case '/':               return Keyboard.Action.search;
+        case 'n': case 'N':   return Keyboard.Action.new;
+        case 't': case 'T':   return Keyboard.Action.theme;
+        case '?':               return Keyboard.Action.help;
         case 'j': case 'J':
-        case 'ArrowDown':      return 'next';
+        case 'ArrowDown':      return Keyboard.Action.next;
         case 'k': case 'K':
-        case 'ArrowUp':        return 'prev';
-        case 'Enter':           return 'open';
+        case 'ArrowUp':        return Keyboard.Action.prev;
+        case 'Enter':           return Keyboard.Action.open;
       }
       return null;
      }

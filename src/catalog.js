@@ -26,6 +26,26 @@ window.Catalog = {
     return { groups, tree, total };
    },
 
+  /**
+   * Flatten the grouped result into the two shapes the component renders:
+   *   items  → every bookmark in group order (flat index = render order)
+   *   groups → each group with a `flatStart` offset (index of its first item
+   *            in `items`) so focus math is one subtraction away
+   * Pure: no DOM, no Vue.
+   * @param {Array<{tag, items}>} groups  sorted groups (Catalog.index output)
+   * @returns {{ items: Array, groups: Array<{tag, items, count, hasPath, root, leaf, flatStart}> }}
+   */
+  flat(groups) {
+    const items = [];
+    const out = [];
+    for (const g of (groups || [])) {
+      const flatStart = items.length;
+      for (const bm of g.items) items.push(bm);
+      out.push({ ...g, flatStart });
+    }
+    return { items, groups: out };
+  },
+
    // --- internal ----------------------------------------------------------------
 
    // Filter (AND across space-separated parts, OR across fields) and attach a

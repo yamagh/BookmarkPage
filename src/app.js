@@ -7,17 +7,18 @@
 // Keyboard action → component method name.  Hoisted above the component so
 // onKeydown stays a 5-line delegate and the mapping is trivially readable.
 // Each value is the bare method name; onKeydown calls this[name]().
+const _Action = window.Keyboard.Action;
 const _keyDispatch = Object.freeze({
-  close:   'closeAllModals',
-  search:  'focusQueryInput',
-  new:     'addBookmark',
-  theme:   'toggleTheme',
-  help:    'toggleHelp',
-  next:    'focusNextCard',
-  prev:    'focusPrevCard',
-  open:    'openFocusedCard',
-  edit:    'editFocusedCard',
-  delete:  'deleteFocusedCard',
+  [_Action.close]:   'closeAllModals',
+  [_Action.search]:  'focusQueryInput',
+  [_Action.new]:     'addBookmark',
+  [_Action.theme]:   'toggleTheme',
+  [_Action.help]:    'toggleHelp',
+  [_Action.next]:    'focusNextCard',
+  [_Action.prev]:    'focusPrevCard',
+  [_Action.open]:    'openFocusedCard',
+  [_Action.edit]:    'editFocusedCard',
+  [_Action.delete]:  'deleteFocusedCard',
   });
 
 window.AppComponent = {
@@ -48,7 +49,7 @@ window.AppComponent = {
         tagSettings: { name: '', keywords: '', emoji: '' },
       focusIndex: -1,
        // tag-order state
-      meta: window.SideEffects.loadMeta(),
+      meta: window.SideEffects.loadMeta(typeof meta !== 'undefined' ? meta : null),
       draggingTag: null,
       dragOverTag: null,
        // code-view payload
@@ -121,21 +122,17 @@ window.AppComponent = {
     tagEmojiMap() {
       return window.Tags.emojiMap(this.meta && this.meta.tagKeywords);
     },
-      flatItems() {
-        const result = [];
-        for (const group of this.catalog.groups) {
-          for (const bm of group.items) result.push(bm);
-            }
-        return result;
+      // Flattened view of the catalog: one Catalog.flat pass gives both the
+      // flat item list (focus navigation) and the groups with flatStart
+      // offsets (template focus math). The offset rule lives in Catalog.
+      flat() {
+        return window.Catalog.flat(this.catalog.groups);
       },
-
+      flatItems() {
+        return this.flat.items;
+      },
       flatGroups() {
-        let offset = 0;
-        return this.catalog.groups.map(g => {
-          const entry = { ...g, flatStart: offset, emoji: this.emojiForTag(g.tag) };
-          offset += g.items.length;
-          return entry;
-            });
+        return this.flat.groups.map(g => ({ ...g, emoji: this.emojiForTag(g.tag) }));
       }
   },
 
@@ -211,8 +208,7 @@ window.AppComponent = {
           const next = window.Tags.reorder(topOrder, from, target.tag);
           if (next === topOrder) return;
           this.meta.tagOrder = next;
-          window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
-          window.ToastUtils.toast('Tag order updated');
+          window.BookmarkActions.commit(this.bookmarks, this.meta, 'Tag order updated');
         },
         onTagDragEnd() {
           this.draggingTag = null;
@@ -243,31 +239,13 @@ window.AppComponent = {
       // is one-way, so writing back the normalized value does not fight v-model.
       onIconInput(e) {
         const raw = e && e.target ? e.target.value : this.tagSettings.emoji;
-        this.tagSettings.emoji = this._firstGrapheme(raw);
-      },
-      _firstGrapheme(str) {
-        str = String(str || '');
-        if (!str) return '';
-        // Keep the first grapheme cluster (one emoji, ZWJ-aware) when the
-        // runtime supports it. `new` is required — some engines throw when
-        // Intl.Segmenter is invoked without it.
-        try {
-          if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-            const first = [...new Intl.Segmenter().segment(str)].find(s => s.segment);
-            return first ? first.segment : str;
-          }
-        } catch (e) {
-          /* fall through to the code-point heuristic below */
-        }
-        // Fallback: keep one code point — plain chars + simple surrogate-pair
-        // emoji work; a ZWJ sequence is the one edge case this can't split.
-        return Array.from(str)[0] || '';
+        this.tagSettings.emoji = window.BookmarkUtils.firstGrapheme(raw);
       },
 
     // Toggle the optional 'show other tags' display, persisted with meta.
     toggleShowOtherTags() {
       this.meta.showOtherTags = !this.meta.showOtherTags;
-      window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
+      window.BookmarkActions.commit(this.bookmarks, this.meta);
     },
 
     // --- editor: open modal for an existing bookmark, or a blank one to add ---
@@ -312,8 +290,7 @@ window.AppComponent = {
       else this.bookmarks.splice(this.editingIndex, 1, bm);
       this.activeOverlay = window.OverlayManager.close();
       window.TagPicker.reset(this.tagPicker);
-      window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
-      window.ToastUtils.toast(this.isNew ? 'Bookmark added' : 'Bookmark saved');
+      window.BookmarkActions.commit(this.bookmarks, this.meta, this.isNew ? 'Bookmark added' : 'Bookmark saved');
     },
 
     addBookmark() {
@@ -337,11 +314,10 @@ window.AppComponent = {
     deleteEditingBookmark() {
       if (this.isNew) return;
       const name = this.editing.label || this.editing.url;
-      if (!confirm(`Delete "${name}"?`)) return;
+      if (!window.SideEffects.confirm(`Delete "${name}"?`)) return;
       this.bookmarks.splice(this.editingIndex, 1);
       this.activeOverlay = window.OverlayManager.close();
-      window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
-      window.ToastUtils.toast('Bookmark deleted');
+      window.BookmarkActions.commit(this.bookmarks, this.meta, 'Bookmark deleted');
      },
 
     // Export the current list to a re-loadable bookmarks.js data file.
@@ -373,7 +349,7 @@ window.AppComponent = {
       // Reset the input so picking the same file again re-fires change.
       e.target.value = '';
       if (!file) return;
-      window.SideEffects.readFileText(file, (text) => {
+      window.SideEffects.readFileText(file).then((text) => {
         try {
           const parsed = window.Importer.parse(text);
           this.importDraft = { fileName: file.name, ...parsed };
@@ -382,7 +358,7 @@ window.AppComponent = {
         } catch (err) {
           window.ToastUtils.toast(`Import failed: ${err.message || 'unreadable file'}`);
         }
-      }, () => window.ToastUtils.toast('Import failed: the file could not be read'));
+      }).catch(() => window.ToastUtils.toast('Import failed: the file could not be read'));
      },
 
     closeImport() {
@@ -399,16 +375,14 @@ window.AppComponent = {
         this.bookmarks, this.importDraft, this.importStrategy, this.meta);
       this.bookmarks = applied.list;
       this.meta = applied.meta;
-      window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
+      window.BookmarkActions.commit(this.bookmarks, this.meta, applied.summary);
       this.closeImport();
-      window.ToastUtils.toast(applied.summary);
      },
 
     resetBookmarks() {
-      if (!confirm('Reset to the original bookmarks? Your saved edits will be cleared.')) return false;
+      if (!window.SideEffects.confirm('Reset to the original bookmarks? Your saved edits will be cleared.')) return false;
       this.bookmarks = window.BookmarkUtils.cloneBookmarks(this.originalBookmarks);
-      window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
-      window.ToastUtils.toast('Reset to original');
+      window.BookmarkActions.commit(this.bookmarks, this.meta, 'Reset to original');
       return true;
        },
 
@@ -478,11 +452,10 @@ window.AppComponent = {
           activeTag: this.activeTag, expandedTags: this.expandedTags },
         original, newName,
         { keywords: this.tagSettings.keywords,
-          emoji: this._firstGrapheme(this.tagSettings.emoji).trim() });
+          emoji: window.BookmarkUtils.firstGrapheme(this.tagSettings.emoji).trim() });
       this.activeTag = result.activeTag;
-      window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
       this.activeOverlay = window.OverlayManager.close();
-      window.ToastUtils.toast('Tag settings saved');
+      window.BookmarkActions.commit(this.bookmarks, this.meta, 'Tag settings saved');
       },
       // Unassign a tag from every bookmark and drop its keyword entry.
       // Tags.deleteTag clears every reference (activeTag, tagOrder,
@@ -494,8 +467,7 @@ window.AppComponent = {
           activeTag: this.activeTag, expandedTags: this.expandedTags }, tag);
       this.activeTag = result.activeTag;
       this.activeOverlay = window.OverlayManager.close();
-      window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
-      window.ToastUtils.toast(`Unassigned "${tag}" from ${result.changed} bookmark${result.changed === 1 ? '' : 's'}`);
+      window.BookmarkActions.commit(this.bookmarks, this.meta, `Unassigned "${tag}" from ${result.changed} bookmark${result.changed === 1 ? '' : 's'}`);
       },
 
       // Delegate — same fallback logic as the global key handler's Enter case.
@@ -532,11 +504,10 @@ window.AppComponent = {
       const fi = this.focusIndex;
       const bm = this.flatItems[fi];
       if (!bm) return;
-      if (!confirm(`Delete "${bm.label || bm.url}"?`)) return;
+      if (!window.SideEffects.confirm(`Delete "${bm.label || bm.url}"?`)) return;
       this.bookmarks.splice(this.bookmarks.indexOf(bm), 1);
       this.focusIndex = fi < this.flatItems.length ? fi : -1;
-      window.SideEffects.saveBookmarks(this.bookmarks, this.meta);
-      window.ToastUtils.toast('Bookmark deleted');
+      window.BookmarkActions.commit(this.bookmarks, this.meta, 'Bookmark deleted');
     },
 
      // --- overlay helpers ---

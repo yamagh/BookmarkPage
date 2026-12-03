@@ -49,6 +49,7 @@ vue.global.js (CDN — <script src="https://unpkg.com/vue@3.5.45/dist/vue.global
  → src/toast-utils.js     `window.ToastUtils`
  → src/keyboard.js        `window.Keyboard`                      (keydown routing; needs OverlayManager)
  → src/side-effects.js    `window.SideEffects`                   (needs ToastUtils + BookmarkUtils)
+ → src/bookmark-actions.js `window.BookmarkActions`               (mutation seam: commit(list, meta, toast?); needs SideEffects + ToastUtils)
  → src/app.js             `window.AppComponent`                  (needs Catalog + SideEffects + TagPicker + Keyboard)
  → src/main.js           Vue.createApp(...).mount('#bookmark-app')
 ```
@@ -91,7 +92,7 @@ space-separated parts, OR across fields. Matches carry a quality score
 - `src/bookmark-utils.js` - `window.BookmarkUtils`: the one owner of the
    bookmark shape via `toBookmark` (and the `toList` field-to-array primitive it
    builds on). `normalizeBookmarks` (load) and `serializeBookmarks` (save) both
-   route through it, plus `faviconUrl`.
+   route through it, plus `faviconUrl` and `firstGrapheme` (the one-emoji-grapheme rule).
 - `src/importer.js` — `window.Importer`, the import domain (parse · dedupe ·
    merge). Pure: parses `bookmarks.js` / JSON / Netscape Bookmark HTML text
    into canonical bookmarks (never evaluates file content), detects URL
@@ -112,8 +113,10 @@ space-separated parts, OR across fields. Matches carry a quality score
   caller never clears the input or applies an `onKeydown` action
   field-by-field — `applyAction` does that. Depends on `Tags.suggest` and `BookmarkUtils.toList`.
 - `src/catalog.js` — `window.Catalog`, the query pipeline (filter · group · sort ·
-   count). Pure: `index(list, query, tagOrder, tagKeywords) → { groups, tree, total }`.
-   No DOM, no Vue. Tag-path / ordering / keyword-key rules come from `Tags`
+   count). Pure: `index(list, query, tagOrder, tagKeywords) → { groups, tree, total }`,
+   plus `flat(groups) → { items, groups: [{...g, flatStart}] }` — the one owner of the
+   flat-offset math the component renders and navigates by. No DOM, no Vue.
+   Tag-path / ordering / keyword-key rules come from `Tags`
    (`rootOf` / `orderPos` / `keywordKey`); `Catalog` does not re-implement them.
 - `src/overlay-manager.js` — `window.OverlayManager`, the overlay identity +
   lifecycle registry. Pure constants + `open` / `close` / `toggle`; centralizes
@@ -122,12 +125,20 @@ space-separated parts, OR across fields. Matches carry a quality score
 - `src/toast-utils.js` — `window.ToastUtils` (toast notifications).
 - `src/keyboard.js` — `window.Keyboard`, pure keydown routing. `route(e, ctx)`
   returns an action name; `isModalOpen` delegates to `OverlayManager.isBlocking`;
-  `shouldPreventDefault(action)` owns the preventDefault rule and `ACTIONS`
-  lists the 10 action names. The dispatch table (`_keyDispatch`) stays in the
-  component — it maps to Vue method names, which are component-owned.
+  `shouldPreventDefault(action)` owns the preventDefault rule. `ACTIONS` lists
+  the 10 action names and `Action` is the single source of truth for their
+  string literals (route returns them, the component's `_keyDispatch` keys off
+  them). The dispatch table (`_keyDispatch`) stays in the component — it maps
+  to Vue method names, which are component-owned.
 - `src/side-effects.js` — `window.SideEffects`, the single I/O boundary (nav / clipboard /
-   download / storage); the five former shallow I/O modules
+   download / storage / confirmation); the five former shallow I/O modules
     (NavigationService/ClipboardService/DownloadService/ThemeManager/BookmarkStore) are now one `SideEffects`.
+   `loadMeta(source)` takes the file's `meta` explicitly (mirroring `loadBookmarks(source)`);
+   `readFileText(file)` returns a Promise; `confirm(message)` is the one confirmation path.
+- `src/bookmark-actions.js` — `window.BookmarkActions`, the mutation seam.
+   `commit(list, meta, toast?)` persists via `SideEffects.saveBookmarks` and
+   optionally toasts — the one place "mutate, persist, notify" lives; every
+   caller that changes the list or meta crosses this seam.
 - `src/app.js` — `window.AppComponent` (the Vue component + its template string).
 - `src/main.js` — bootstrap: `Vue.createApp(window.AppComponent).mount('#bookmark-app')`.
 - external resources only beyond the above: Vue 3 CDN + Google Fonts.
